@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ stock_name }} ({{ stock_code }}) - 30분봉 시세 조회</title>
+    <meta name="description" content="한국투자증권 Open API를 활용한 {{ stock_name }} 30분봉 주가 차트">
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script
+        src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+
+<body>
+    <!-- 헤더 -->
+    <header class="header">
+        <div class="header-content">
+            <div class="logo">
+                <div class="logo-icon">📈</div>
+                <span class="logo-text">KIS Stock Viewer</span>
+            </div>
+
+            <!-- 종목 선택 드롭다운 (커스텀) -->
+            <div class="custom-select-wrapper">
+                <div class="custom-select">
+                    <div class="custom-select-trigger">
+                        <span id="triggerText">{{ stock_name }}</span>
+                        <div class="arrow"></div>
+                    </div>
+                    <div class="custom-options">
+                        {% for code, name in stocks.items() %}
+                        <div class="custom-option {% if code == stock_code %}selected{% endif %}"
+                            data-value="{{ code }}">
+                            <span class="option-name">{{ name }}</span>
+                            <span class="option-code">{{ code }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="header-info">
+                <div class="stock-badge">
+                    <span class="stock-name" id="displayStockName">{{ stock_name }}</span>
+                    <span class="stock-code" id="displayStockCode">{{ stock_code }}</span>
+                </div>
+                <span class="update-time" id="updateTime">업데이트: --</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 컨텐츠 -->
+    <main class="container">
+        <!-- 통계 요약 -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <span class="card-title-icon">📊</span>
+                    일간 요약
+                </h2>
+                <button class="refresh-btn" id="refreshBtn" onclick="loadStockData()">
+                    <span class="icon">🔄</span>
+                    새로고침
+                </button>
+            </div>
+            <div class="stats-grid" id="statsGrid">
+                <div class="stat-item">
+                    <div class="stat-label">현재가</div>
+                    <div class="stat-value" id="statCurrent">--</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">외국인 순매수</div>
+                    <div class="stat-value" id="statForeigner">--</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">기관 순매수</div>
+                    <div class="stat-value" id="statInstitution">--</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">고가</div>
+                    <div class="stat-value price-up" id="statHigh">--</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">저가</div>
+                    <div class="stat-value price-down" id="statLow">--</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">총 거래량</div>
+                    <div class="stat-value volume" id="statVolume">--</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 차트 -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <span class="card-title-icon">📈</span>
+                    30분봉 차트
+                </h2>
+            </div>
+            <div id="chartLoading" class="loading">
+                <div class="loading-spinner"></div>
+                <span class="loading-text">데이터를 불러오는 중...</span>
+            </div>
+            <div id="chartError" class="error" style="display: none;">
+                <div class="error-icon">⚠️</div>
+                <p class="error-message" id="errorMessage">데이터를 불러올 수 없습니다.</p>
+            </div>
+            <div class="chart-container" id="chartContainer" style="display: none;">
+                <canvas id="stockChart"></canvas>
+            </div>
+        </div>
+
+        <!-- 데이터 테이블 -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <span class="card-title-icon">📋</span>
+                    상세 데이터
+                </h2>
+            </div>
+            <div id="tableLoading" class="loading">
+                <div class="loading-spinner"></div>
+                <span class="loading-text">테이블 데이터를 불러오는 중...</span>
+            </div>
+            <div class="table-container" id="tableContainer" style="display: none;">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>시간</th>
+                            <th>시가</th>
+                            <th>고가</th>
+                            <th>저가</th>
+                            <th>종가</th>
+                            <th>거래량</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody">
+                        <!-- 데이터가 동적으로 삽입됩니다 -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // ============================================================
+        // 전역 변수
+        // ============================================================
+        let stockChart = null;
+        let stockData = [];
+        let currentStockCode = "{{ stock_code }}"; // 현재 선택된 종목 코드
+
+        // ============================================================
+        // 유틸리티 함수
+        // ============================================================
+
+        /**
+         * 숫자를 원화 형식으로 포맷팅
+         */
+        function formatPrice(price) {
+            return new Intl.NumberFormat('ko-KR').format(Math.round(price)) + '원';
+        }
+
+        /**
+         * 거래량을 읽기 쉬운 형식으로 포맷팅
+         */
+        function formatVolume(volume) {
+            if (volume >= 1000000) {
+                return (volume / 1000000).toFixed(2) + 'M';
+            } else if (volume >= 1000) {
+                return (volume / 1000).toFixed(1) + 'K';
+            }
+            return new Intl.NumberFormat('ko-KR').format(volume);
+        }
+
+        /**
+         * 날짜/시간 포맷팅
+         */
+        function formatDateTime(dateString) {
+            const date = new Date(dateString);
+            return date.toLocaleString('ko-KR', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+
+        // ============================================================
+        // UI 상태 관리
+        // ============================================================
+
+        function showLoading() {
+            document.getElementById('chartLoading').style.display = 'flex';
+            document.getElementById('tableLoading').style.display = 'flex';
+            document.getElementById('chartContainer').style.display = 'none';
+            document.getElementById('tableContainer').style.display = 'none';
+            document.getElementById('chartError').style.display = 'none';
+
+            const btn = document.getElementById('refreshBtn');
+            btn.classList.add('loading');
+        }
+
+        function showError(message) {
+            document.getElementById('chartLoading').style.display = 'none';
+            document.getElementById('tableLoading').style.display = 'none';
+            document.getElementById('chartContainer').style.display = 'none';
+            document.getElementById('tableContainer').style.display = 'none';
+            document.getElementById('chartError').style.display = 'block';
+            document.getElementById('errorMessage').textContent = message;
+
+            const btn = document.getElementById('refreshBtn');
+            btn.classList.remove('loading');
+        }
+
+        function showData() {
+            document.getElementById('chartLoading').style.display = 'none';
+            document.getElementById('tableLoading').style.display = 'none';
+            document.getElementById('chartContainer').style.display = 'block';
+            document.getElementById('tableContainer').style.display = 'block';
+            document.getElementById('chartError').style.display = 'none';
+
+            const btn = document.getElementById('refreshBtn');
+            btn.classList.remove('loading');
+        }
+
+        // ============================================================
+        // 통계 업데이트
+        // ============================================================
+
+        function updateStats(data, investorData) {
+            if (!data || data.length === 0) return;
+
+            // 최신 데이터 (마지막 항목)
+            const latest = data[data.length - 1];
+
+            // 전체 고가/저가 계산
+            const highPrices = data.map(d => d.high);
+            const lowPrices = data.map(d => d.low);
+            const volumes = data.map(d => d.volume);
+
+            const dayHigh = Math.max(...highPrices);
+            const dayLow = Math.min(...lowPrices);
+            const totalVolume = volumes.reduce((a, b) => a + b, 0);
+
+            // UI 업데이트
+            document.getElementById('statCurrent').textContent = formatPrice(latest.close);
+
+            // 투자자 데이터 업데이트 (외국인/기관)
+            const investor = investorData || { foreigner: 0, institution: 0 };
+
+            const foreignerEl = document.getElementById('statForeigner');
+            foreignerEl.textContent = formatVolume(investor.foreigner);
+            foreignerEl.className = 'stat-value ' + (investor.foreigner > 0 ? 'price-up' : (investor.foreigner < 0 ? 'price-down' : ''));
+
+            const institutionEl = document.getElementById('statInstitution');
+            institutionEl.textContent = formatVolume(investor.institution);
+            institutionEl.className = 'stat-value ' + (investor.institution > 0 ? 'price-up' : (investor.institution < 0 ? 'price-down' : ''));
+
+            document.getElementById('statHigh').textContent = formatPrice(dayHigh);
+            document.getElementById('statLow').textContent = formatPrice(dayLow);
+            document.getElementById('statVolume').textContent = formatVolume(totalVolume);
+        }
+
+        // ============================================================
+        // 차트 렌더링
+        // ============================================================
+
+        function renderChart(data) {
+            const ctx = document.getElementById('stockChart').getContext('2d');
+
+            // 기존 차트 제거
+            if (stockChart) {
+                stockChart.destroy();
+            }
+
+            // 라벨과 데이터 준비
+            const labels = data.map(d => d.time);
+            const closePrices = data.map(d => d.close);
+            const highPrices = data.map(d => d.high);
+            const lowPrices = data.map(d => d.low);
+
+            // 그라디언트 생성
+            const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+            gradient.addColorStop(0, 'rgba(88, 166, 255, 0.3)');
+            gradient.addColorStop(1, 'rgba(88, 166, 255, 0.0)');
+
+            // Chart.js 설정
+            stockChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: '종가',
+                            data: closePrices,
+                            borderColor: '#58a6ff',
+                            backgroundColor: gradient,
+                            borderWidth: 2,
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 4,
+                            pointHoverRadius: 6,
+                            pointBackgroundColor: '#58a6ff',
+                            pointBorderColor: '#0d1117',
+                            pointBorderWidth: 2
+                        },
+                        {
+                            label: '고가',
+                            data: highPrices,
+                            borderColor: '#3fb950',
+                            borderWidth: 1,
+                            borderDash: [5, 5],
+                            fill: false,
+                            tension: 0.3,
+                            pointRadius: 0
+                        },
+                        {
+                            label: '저가',
+                            data: lowPrices,
+                            borderColor: '#f85149',
+                            borderWidth: 1,
+                            borderDash: [5, 5],
+                            fill: false,
+                            tension: 0.3,
+                            pointRadius: 0
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        intersect: false,
+                        mode: 'index'
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top',
+                            labels: {
+                                color: '#8b949e',
+                                font: {
+                                    family: 'Inter',
+                                    size: 12
+                                },
+                                usePointStyle: true,
+                                padding: 20
+                            }
+                        },
+                        tooltip: {
+                            backgroundColor: 'rgba(22, 27, 34, 0.95)',
+                            titleColor: '#f0f6fc',
+                            bodyColor: '#8b949e',
+                            borderColor: '#30363d',
+                            borderWidth: 1,
+                            padding: 12,
+                            cornerRadius: 8,
+                            displayColors: true,
+                            callbacks: {
+                                label: function (context) {
+                                    return context.dataset.label + ': ' + formatPrice(context.parsed.y);
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: {
+                                color: 'rgba(48, 54, 61, 0.5)',
+                                drawBorder: false
+                            },
+                            ticks: {
+                                color: '#8b949e',
+                                font: {
+                                    family: 'Inter',
+                                    size: 11
+                                }
+                            }
+                        },
+                        y: {
+                            grid: {
+                                color: 'rgba(48, 54, 61, 0.5)',
+                                drawBorder: false
+                            },
+                            ticks: {
+                                color: '#8b949e',
+                                font: {
+                                    family: 'Inter',
+                                    size: 11
+                                },
+                                callback: function (value) {
+                                    return formatPrice(value);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // ============================================================
+        // 테이블 렌더링
+        // ============================================================
+
+        function renderTable(data) {
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = '';
+
+            // 최신 데이터가 위에 오도록 역순 정렬
+            const reversedData = [...data].reverse();
+
+            reversedData.forEach((row, index) => {
+                const tr = document.createElement('tr');
+
+                // 가격 변동 색상 결정 (시가 대비 종가)
+                const priceChange = row.close - row.open;
+                const priceClass = priceChange >= 0 ? 'price-up' : 'price-down';
+
+                tr.innerHTML = `
+                    <td><strong>${row.time}</strong></td>
+                    <td>${formatPrice(row.open)}</td>
+                    <td class="price-up">${formatPrice(row.high)}</td>
+                    <td class="price-down">${formatPrice(row.low)}</td>
+                    <td class="${priceClass}">${formatPrice(row.close)}</td>
+                    <td class="volume">${formatVolume(row.volume)}</td>
+                `;
+
+                tbody.appendChild(tr);
+            });
+        }
+
+        // ============================================================
+        // 데이터 로드
+        // ============================================================
+
+        async function loadStockData(code) {
+            // 코드가 없으면 현재 선택된 코드 사용
+            const targetCode = code || currentStockCode;
+
+            showLoading();
+
+            try {
+                const response = await fetch(`/api/stock-data?code=${targetCode}`);
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.detail || '데이터 조회에 실패했습니다.');
+                }
+
+                const result = await response.json();
+                stockData = result.data;
+                const investorData = result.investor; // 투자자 데이터 추가
+
+                if (!stockData || stockData.length === 0) {
+                    showError('조회된 데이터가 없습니다. 장 운영 시간을 확인해주세요.');
+                    return;
+                }
+
+                // UI 업데이트
+                updateStats(stockData, investorData); // API 수정에 따라 분리 전달
+                renderChart(stockData);
+                renderTable(stockData);
+                showData();
+
+                // 업데이트 시간 표시
+                document.getElementById('updateTime').textContent =
+                    '업데이트: ' + formatDateTime(result.updated_at);
+
+                // 종목 정보 업데이트 (헤더 및 타이틀)
+                document.getElementById('displayStockName').textContent = result.stock_name;
+                document.getElementById('displayStockCode').textContent = result.stock_code;
+                document.title = `${result.stock_name} (${result.stock_code}) - 30분봉 시세 조회`;
+
+                // 탭 활성화 상태 업데이트 (드롭다운으로 변경됨)
+                updateDropdownUI(result.stock_code, result.stock_name);
+
+                // 현재 코드 갱신
+                currentStockCode = result.stock_code;
+
+            } catch (error) {
+                console.error('데이터 로드 실패:', error);
+                showError(error.message || '서버 연결에 실패했습니다.');
+            }
+        }
+
+        /**
+         * 드롭다운 UI 업데이트
+         */
+        function updateDropdownUI(code, name) {
+            // 트리거 텍스트 업데이트
+            document.getElementById('triggerText').textContent = name;
+
+            // 옵션 선택 상태 업데이트
+            document.querySelectorAll('.custom-option').forEach(option => {
+                if (option.dataset.value === code) {
+                    option.classList.add('selected');
+                } else {
+                    option.classList.remove('selected');
+                }
+            });
+        }
+
+        /**
+         * 커스텀 드롭다운 초기화
+         */
+        function initDropdown() {
+            const wrapper = document.querySelector('.custom-select-wrapper');
+            const select = wrapper.querySelector('.custom-select');
+            const trigger = wrapper.querySelector('.custom-select-trigger');
+            const options = wrapper.querySelectorAll('.custom-option');
+
+            // 토글 이벤트
+            trigger.addEventListener('click', function () {
+                select.classList.toggle('open');
+            });
+
+            // 옵션 선택 이벤트
+            options.forEach(option => {
+                option.addEventListener('click', function () {
+                    const code = this.dataset.value;
+                    if (code !== currentStockCode) {
+                        loadStockData(code);
+                    }
+                    select.classList.remove('open');
+                });
+            });
+
+            // 외부 클릭 시 닫기
+            window.addEventListener('click', function (e) {
+                if (!select.contains(e.target)) {
+                    select.classList.remove('open');
+                }
+            });
+        }
+
+        /**
+         * 종목 변경 핸들러 (더 이상 직접 호출되지 않지만 호환성을 위해 유지)
+         */
+        function changeStock(code) {
+            if (code === currentStockCode) return;
+            loadStockData(code);
+        }
+
+        // ============================================================
+        // 초기화
+        // ============================================================
+
+        document.addEventListener('DOMContentLoaded', function () {
+            initDropdown();
+            loadStockData(currentStockCode);
+        });
+    </script>
+</body>
+
+</html>

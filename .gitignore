@@ -1,0 +1,9 @@
+.vercel
+.env
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.DS_Store
+functions/venv/
+.firebase/
